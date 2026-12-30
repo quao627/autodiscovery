@@ -1,0 +1,8 @@
+[project]
+name = "autodiscovery"
+version = "0.1.0"
+description = "Agents that keep hypotheses that predict, not recipes that score."
+requires-python = ">=3.12"
+dependencies = ["torch", "numpy", "scipy", "matplotlib", "pyyaml", "mcp>=2", "pytest"]
+[tool.pytest.ini_options]
+testpaths = ["tests"]
