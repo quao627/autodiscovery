@@ -4,7 +4,8 @@ from pathlib import Path
 from . import claude, sandbox, wiki
 
 ROOT = Path(__file__).parent.parent
-GOAL = {"score": "goal_score.md", "discovery": "goal_discovery.md", "memory": "goal_discovery.md"}
+GOAL = {"score": "score", "discovery": "discovery", "memory": "discovery"}
+CODA = {"score": "", "discovery": " A good answer predicts experiments nobody has run yet."}
 
 
 def prepare(camp, cfg, led, run_id, arm):
@@ -12,10 +13,11 @@ def prepare(camp, cfg, led, run_id, arm):
     led.add_run(run_id, arm, 0 if arm == "memory" else cfg["agent_gpu_hours"])
     sandbox.make_workspace(d / "work")
     (d / "claude").mkdir(exist_ok=True)
-    (d / "goal.md").write_text((ROOT / "guidance" / GOAL[arm]).read_text())
+    goal = GOAL[arm]
+    (d / "goal.md").write_text(f"# Your goal\n**{cfg['goals'][goal]}**{CODA[goal]}\n")
     task = ROOT / "tasks" / cfg["name"]
-    if arm != "memory":
-        shutil.copy(task / "public" / "model.py", d / "work" / "code" / "model.py")
+    if arm != "memory" and (task / "public").exists():
+        shutil.copytree(task / "public", d / "work" / "code", dirs_exist_ok=True, ignore=shutil.ignore_patterns("__*"))
     (d / "mcp.json").write_text(json.dumps({"mcpServers": {"lab": {"command": sys.executable, "args": ["-m", "aod.mcp_server", str(camp), run_id], "env": {"PYTHONPATH": str(ROOT)}}}}))
     return d
 
@@ -37,7 +39,7 @@ def run_claude(cmd, prompt, d, deadline, silent_s=3600):
 
 def drive(camp, cfg, led, run_id, arm):
     d = prepare(camp, cfg, led, run_id, arm)
-    system = (ROOT / "guidance" / ("memory.md" if arm == "memory" else "meta.md")).read_text()
+    system = (ROOT / "guidance" / ("memory.md" if arm == "memory" else "meta.md")).read_text().replace("{metric}", cfg["metric"]["name"])
     brief = (ROOT / "tasks" / cfg["name"] / "brief.md").read_text()
     goal = (d / "goal.md").read_text()
     sid_file, fails = d / "session", 0

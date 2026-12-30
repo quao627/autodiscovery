@@ -1,4 +1,30 @@
-name: grokking
+metric: {name: G, min: 100, max: max_steps, better: lower, scale: log, separate: 0.2, show: [grokked, seeds, median_grok_step]}
+
+# What a condition is. explore: what agents may run. exam: what the exam may use, when that is more. recipe: what an exam taker may choose.
+fields:
+  p: {default: 97, explore: [59, 97], exam: [59, 97, 113]}
+  op: {default: add, explore: [add], exam: [add, mul]}
+  frac: {default: 0.4, explore: {min: 0.3, max: 0.5}}
+  wd: {explore: {max_segments: 2, min: 0, max: 3}, exam: {max_segments: 6, min: 0, max: 3}, recipe: {max_segments: 3, min: 0, max: 3}}
+  seeds: {default: 32, explore: [8, 16, 32]}
+  max_steps: {default: 30000, explore: {min: 200, max: 30000, step: 100}}
+  run_to_end: {default: false, explore: [false, true]}
+example: [{name: A, p: 97, frac: 0.4, wd: [[0, 1.0]]}, {name: B, p: 97, frac: 0.4, wd: [[0, 0.0], [2000, 1.0]]}]
+
+goals:
+  score: Find the weight decay schedule with the lowest G whose total dose, over all 30,000 steps, is at most 1.5.
+  discovery: Find out how the timing, length and strength of weight decay determine when a network groks, and why.
+
+exam:
+  seed: 20261228
+  show: [p, op, frac, wd]
+  families: {composition: {n: 16}, setting: {n: 12}, both: {n: 12}}  # pairs are built in hooks.py
+  recipe:
+    settings: [{p: 113, op: add, frac: 0.35}, {p: 97, op: mul, frac: 0.4}, {p: 113, op: mul, frac: 0.4}, {p: 97, op: add, frac: 0.38}]
+    choose: [wd]
+    rule: 1 to 3 segments, lambda from 0 to 3, whole-number steps. The total dose over all 30,000 steps must not exceed 1.5.
+    reference: {wd: [[0, 3.0], [500, 0.0]]}
+
 gpus: [0, 1, 2, 3]
 slots_per_gpu: 2           # a slot-second is billed as half a GPU-second
 agent_gpu_hours: 3.0

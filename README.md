@@ -14,9 +14,21 @@ Autoresearch keeps the recipe that scores higher. This keeps the hypothesis that
 | `discovery` | find out when and why | yes |
 | `memory` | same as discovery | none |
 
-`score` and `discovery` get the same tools, budget and instructions; only `guidance/goal_*.md` differs.
+`score` and `discovery` get the same tools, budget and instructions; only the goal differs.
 
-The first task is grokking: how a weight decay schedule decides when a small transformer generalises.
+## Tasks
+`aod/` and `guidance/` know nothing about any topic. A topic is a folder in `tasks/`:
+
+| File | What |
+|---|---|
+| `task.yaml` | the spec: metric, fields of a condition and their allowed values, the two goals, the exam, budgets |
+| `run.py` | `run(condition, outdir) -> {metric: value, ...}` |
+| `brief.md`, `exam_brief.md` | the setup, as told to agents and to exam takers |
+| `public/` | optional files agents may read |
+| `hooks.py` | optional, for what the spec cannot say (see `aod/task.py`) |
+
+- `grokking`: how a weight decay schedule decides when a small transformer generalises.
+- `self_distillation`: when a network trained on its own predictions beats its teacher. Only a spec and training code, no hooks. Its ranges and exam have not been calibrated by a study.
 
 ## Setup
 Linux with systemd, NVIDIA GPUs, passwordless sudo, and a logged-in `claude` CLI. Keep the environment and all runs under `/data`: that and `/home` are what the sandbox hides from agents.
@@ -28,22 +40,20 @@ pip install torch numpy scipy matplotlib pyyaml "mcp>=2" pytest
 
 ## Run
 ```
-python -m pytest -q                              # checks the guarantees above on this machine
-python -m aod.campaign /data/aod/runs/NAME       # the study; the same command resumes it
-./launch.sh /data/aod/runs/NAME                  # the same as a service that restarts after a crash
-python -m aod.campaign /data/aod/runs/TRY reps=1 takers=1 'exam_counts=[4,2,2]' agent_gpu_hours=0.3    # small rehearsal
+python -m pytest -q                                    # checks the guarantees above on this machine
+python -m aod.campaign grokking /data/aod/runs/NAME    # the study; the same command resumes it
+./launch.sh grokking /data/aod/runs/NAME               # the same as a service that restarts after a crash
+python -m aod.campaign grokking /data/aod/runs/TRY reps=1 takers=1 'exam_counts=[4,2,2]' agent_gpu_hours=0.3    # small rehearsal
 ```
-The result is `report.md` in the run directory. Settings are in `tasks/grokking/task.yaml`; any of them can be given as `key=value`. The defaults (8 agents per arm, 3 GPU hours each) take about 70 GPU hours.
+The result is `report.md` in the run directory. Any top-level setting in `task.yaml` can be given as `key=value`. Grokking with the defaults (8 agents per arm, 3 GPU hours each) takes about 70 GPU hours.
 
 ## Layout
 | Path | What |
 |---|---|
 | `aod/campaign.py` | the phases of a study |
+| `aod/task.py`, `run.py` | read a spec; run its training code |
 | `aod/controller.py`, `claude.py` | keep one agent going; call Claude Code with its built-in tools off |
 | `aod/mcp_server.py`, `sandbox.py` | the agent's only tools; where its shell runs (no GPU, no network) |
 | `aod/ledger.py`, `scheduler.py` | locked predictions and budgets; the GPU queue |
 | `aod/wiki.py`, `report.py` | form checks on the wiki; scoring |
 | `guidance/` | what every agent is told |
-| `tasks/grokking/` | everything specific to the task |
-
-A new task needs `space.py` (allowed conditions, cost), `run.py` (training), `measure.py`, `exam.py`, `public/model.py`, `brief.md`, `exam_brief.md` and `task.yaml`.

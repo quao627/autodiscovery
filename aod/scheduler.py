@@ -8,9 +8,8 @@ def _die_with_parent():
 
 
 class Scheduler:
-    def __init__(self, camp, cfg, ledger, runner=None):
+    def __init__(self, camp, cfg, ledger):
         self.camp, self.cfg, self.led = Path(camp), cfg, ledger
-        self.runner = runner or [sys.executable, "-m", f"tasks.{cfg['name']}.run"]
         self.stop = threading.Event()
         self.threads = []
 
@@ -43,7 +42,7 @@ class Scheduler:
         t0 = time.time()
         with open(out / "log.txt", "w") as log:
             try:
-                code = subprocess.run([*self.runner, str(out / "job.json"), str(out)], stdout=log, stderr=log, env=env, timeout=limit,
+                code = subprocess.run([sys.executable, "-m", "aod.run", self.cfg["name"], str(out / "job.json"), str(out)], stdout=log, stderr=log, env=env, timeout=limit,
                                       cwd=Path(__file__).parent.parent, preexec_fn=_die_with_parent).returncode
             except subprocess.TimeoutExpired:
                 code = "timeout"

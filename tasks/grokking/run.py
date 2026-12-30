@@ -1,18 +1,17 @@
-"""Trusted training code. Usage: python -m tasks.grokking.run job.json outdir
-job = {"conditions": [normalised condition, ...]}. Seeds are packed into one batched model.
+"""Trusted training code. Seeds are packed into one batched model.
 Seed s fixes both the data split and the initial weights, whatever the condition, so conditions are paired by seed."""
-import json, sys, time
-from pathlib import Path
 import numpy as np
 import torch
 import torch.nn.functional as F
-from .space import LR, EVAL_EVERY
-from .measure import summarise
+from .hooks import LR
+from .measure import EVAL_EVERY, summarise
 from .public.model import D, M, forward
 
 BETAS, EPS = (0.9, 0.98), 1e-8
 CKPT_SEEDS, N_CKPT = 4, 8
 GROUPS = {"embed": ("E", "Pos"), "attn": ("Q", "K", "V", "O"), "mlp": ("W1", "B1", "W2"), "unembed": ("U",)}
+torch.set_float32_matmul_precision("high")
+fwd = torch.compile(forward, dynamic=False)
 
 
 def data(p, op):
@@ -40,8 +39,7 @@ def lam_at(wd, step):
     return lam
 
 
-def run_condition(c, out, fwd, dev="cuda"):
-    t0 = time.time()
+def run(c, out, dev="cuda"):
     seeds = [1000 * c["seed_block"] + i for i in range(c["seeds"])]
     inits = [init_seed(s, c["p"], c["frac"]) for s in seeds]
     X, Y = (t.to(dev) for t in data(c["p"], c["op"]))
@@ -84,18 +82,4 @@ def run_condition(c, out, fwd, dev="cuda"):
     arr = {k: np.array(v, dtype=np.float32).T for k, v in curves.items()}  # (seed, eval)
     np.savez_compressed(out / f"{c['name']}_curves.npz", steps=EVAL_EVERY * np.arange(1, arr["test_acc"].shape[1] + 1), seeds=seeds, **arr)
     s = summarise(arr["test_acc"].tolist(), arr["train_acc"].tolist(), c["max_steps"])
-    return dict(condition=c, **s, steps_run=n, seconds=round(time.time() - t0, 2))
-
-
-def main(job, outdir):
-    out = Path(outdir); out.mkdir(parents=True, exist_ok=True)
-    torch.set_float32_matmul_precision("high")
-    fwd = torch.compile(forward, dynamic=False)
-    res = {}
-    for c in json.loads(Path(job).read_text())["conditions"]:
-        res[c["name"]] = run_condition(c, out, fwd)
-        tmp = out / "summary.tmp"; tmp.write_text(json.dumps(res)); tmp.rename(out / "summary.json")
-
-
-if __name__ == "__main__":
-    main(*sys.argv[1:3])
+    return dict(s, steps_run=n)

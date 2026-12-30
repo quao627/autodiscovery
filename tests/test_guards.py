@@ -5,11 +5,12 @@ import pytest
 from aod import sandbox
 from aod.ledger import Ledger, OverBudget
 from aod.mcp_server import Session
-from tasks.grokking import exam, space
+from aod.task import Task, load_spec
 
 ROOT = Path(__file__).parent.parent
+TASKS = sorted(p.parent.name for p in (ROOT / "tasks").glob("*/task.yaml"))
 SPEC = dict(question="q", expect="x", conditions=[dict(name="A", wd=[[0, 1.0]], max_steps=3000)],
-            hypotheses=[dict(name="x", claim="c", predicted_G={"A": 2000}), dict(name="y", claim="c", predicted_G={"A": 1000})])
+            hypotheses=[dict(name="x", claim="c", predicted={"A": 2000}), dict(name="y", claim="c", predicted={"A": 1000})])
 
 
 @pytest.fixture
@@ -21,7 +22,7 @@ def camp():
 
 @pytest.fixture
 def sess(camp):
-    (camp / "config.json").write_text(json.dumps(dict(name="grokking", slots_per_gpu=2, max_conditions=4, max_in_flight=99)))
+    (camp / "config.json").write_text(json.dumps(dict(load_spec("grokking"), max_in_flight=99)))
     Ledger(camp / "ledger.db").add_run("r1", "discovery", 0.2)
     return Session(camp, "r1")
 
@@ -52,11 +53,18 @@ def test_budget_kept(sess):
     r = sess.led.run("r1"); assert 0 < r["used_s"] <= r["budget_s"]
 
 
-def test_exam_unseen():
-    pairs, conds = exam.build(); assert (pairs, conds) == exam.build()
-    for q in pairs:  # agents cannot run any pair: the setting or the schedule is outside what they are allowed
+@pytest.mark.parametrize("name", TASKS)
+def test_task(name):
+    """The spec is complete, and nothing in the exam could have been run, or even heard of, by an agent."""
+    t = Task(load_spec(name)); pairs, conds = t.exam(); assert (pairs, conds) == t.exam()
+    for c in t.spec["example"]:
+        assert t.seconds(t.normalise(c)) > 0
+    for q in pairs:
         with pytest.raises(ValueError):
             for n in (q["a"], q["b"]):
-                space.normalise(dict(conds[n], seed_block=0))
-    told = [ROOT / "aod/mcp_server.py", *(ROOT / "guidance").glob("*.md"), ROOT / "tasks/grokking/brief.md", ROOT / "tasks/grokking/public/model.py"]
-    assert not re.search(r"113|\bexam\b|\bmul\b", "".join(p.read_text() for p in told).lower())
+                t.normalise(dict(conds[n], seed_block=0))
+    rec = t.exam_spec["recipe"]
+    for s in rec["settings"]:
+        t.recipe(s, rec["reference"], "x")
+    told = "".join(p.read_text() for p in [ROOT / "aod/mcp_server.py", *(ROOT / "guidance").glob("*.md"), t.dir / "brief.md"]) + str(t.spec["goals"])
+    assert not re.search(r"\bexam\b", told.lower())

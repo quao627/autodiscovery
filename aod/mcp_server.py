@@ -1,17 +1,19 @@
 """The agent's only contact with the machine. Started by Claude Code: python -m aod.mcp_server CAMPAIGN_DIR RUN_ID"""
-import importlib, json, math, sys, time
+import json, math, sys, time
 from pathlib import Path
 import anyio
 from mcp.server.mcpserver import MCPServer
 from . import sandbox, wiki
 from .ledger import Ledger
+from .task import Task, fmt
 
 
 class Session:
     def __init__(self, camp, run_id):
         self.camp, self.run_id = Path(camp), run_id
         self.cfg = json.loads((self.camp / "config.json").read_text())
-        self.space = importlib.import_module(f"tasks.{self.cfg['name']}.space")
+        self.task = Task(self.cfg)
+        self.metric = self.task.metric
         self.led = Ledger(self.camp / "ledger.db")
         self.dir = self.camp / run_id
         self.work = self.dir / "work"
@@ -23,33 +25,33 @@ class Session:
             raise ValueError("state the question")
         if not 1 <= len(conditions) <= self.cfg["max_conditions"]:
             raise ValueError(f"an experiment has 1 to {self.cfg['max_conditions']} conditions")
-        conds = [self.space.normalise(c) for c in conditions]
+        conds = [self.task.normalise(c) for c in conditions]
         names = [c["name"] for c in conds]
         if len(set(names)) != len(names) or not all(n.replace("_", "").replace("-", "").isalnum() and len(n) <= 24 for n in names):
             raise ValueError("condition names must be unique, at most 24 letters, digits, - or _")
         if len(hypotheses) < 2:
             raise ValueError("give at least two rival hypotheses")
-        hs = []
+        hs, low = [], self.metric["min"]
         for h in hypotheses:
-            pred = h.get("predicted_G", {})
+            pred = h.get("predicted", {})
             if not h.get("name") or not h.get("claim") or set(pred) != set(names):
-                raise ValueError("each hypothesis needs name, claim, and predicted_G with one number for every condition name")
-            caps = {c["name"]: c["max_steps"] for c in conds}
-            if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and 100 <= v <= caps[k] for k, v in pred.items()):
-                raise ValueError("predicted_G must be between 100 and max_steps (use max_steps for 'no seed groks')")
-            hs.append(dict(name=str(h["name"]), claim=str(h["claim"]), predicted_G={k: float(v) for k, v in pred.items()}))
+                raise ValueError("each hypothesis needs name, claim, and predicted with one number for every condition name")
+            top = {c["name"]: self.task.top(c) for c in conds}
+            if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and low <= v <= top[k] for k, v in pred.items()):
+                raise ValueError(f"predicted {self.metric['name']} must be between {low} and {self.metric['max']}")
+            hs.append(dict(name=str(h["name"]), claim=str(h["claim"]), predicted={k: float(v) for k, v in pred.items()}))
         if len({h["name"] for h in hs}) != len(hs):
             raise ValueError("hypothesis names must be unique")
         if expect not in {h["name"] for h in hs}:
             raise ValueError("expect must name the hypothesis you believe most")
-        spread = max(abs(math.log2(a["predicted_G"][n] / b["predicted_G"][n])) for n in names for a in hs for b in hs)
-        if spread < 0.2:
-            raise ValueError("your hypotheses predict the same thing (within 15%) everywhere, so this run cannot separate them")
+        spread = max(abs(self.task.gap(a["predicted"][n], b["predicted"][n])) for n in names for a in hs for b in hs)
+        if spread < self.metric["separate"]:
+            raise ValueError(f"your hypotheses predict the same thing (within {self.task.miss(self.metric['separate'])}) everywhere, so this run cannot separate them")
         return dict(question=question, hypotheses=hs, expect=expect, conditions=conds)
 
     def submit(self, **kw):
         spec = self.validate(**kw)
-        need = sum(self.space.estimate_seconds(c) for c in spec["conditions"]) / self.cfg["slots_per_gpu"]
+        need = sum(self.task.seconds(c) for c in spec["conditions"]) / self.cfg["slots_per_gpu"]
         n = self.led.submit(self.run_id, spec, need, self.cfg["max_in_flight"])
         return f"E{n:03d} queued; predictions locked. " + self.budget_line()
 
@@ -59,28 +61,28 @@ class Session:
         return f"Budget: {(r['budget_s'] - r['used_s']) / 3600:.2f} of {r['budget_s'] / 3600:.2f} GPU hours free; {live} in flight."
 
     def errors(self):
-        """|log2(predicted/actual)| of the hypothesis the agent believed, oldest first."""
-        return [abs(math.log2(next(h for h in e["spec"]["hypotheses"] if h["name"] == e["spec"]["expect"])["predicted_G"][k] / r["G"]))
+        """Miss of the hypothesis the agent believed, oldest first."""
+        return [abs(self.task.gap(next(h for h in e["spec"]["hypotheses"] if h["name"] == e["spec"]["expect"])["predicted"][k], r[self.metric["name"]]))
                 for e in self.led.experiments(self.run_id) if e["status"] == "done" for k, r in e["result"].items()]
 
     def record_line(self):
         errs = self.errors()
         if not errs:
             return "No predictions checked yet."
-        f = lambda x: f"{100 * (2 ** (sorted(x)[len(x) // 2]) - 1):.0f}%"
+        f = lambda x: self.task.miss(sorted(x)[len(x) // 2])
         return f"Your record: {len(errs)} predictions checked; median miss {f(errs)} overall, {f(errs[-12:])} over the last {len(errs[-12:])}."
 
     def show(self, e):
         if e["status"] == "failed":
             return f"E{e['n']:03d} failed on our side and was not charged: {e['result']['error'][-300:]}"
         s, out = e["spec"], [f"## E{e['n']:03d}: {e['spec']['question']}", f"Cost {e['charged'] / 3600:.3f} GPU hours. Files in results/E{e['n']:03d}/."]
-        hs = s["hypotheses"]
-        out.append("| condition | G | grokked | median step | " + " | ".join(h["name"] + (" (expected)" if h["name"] == s["expect"] else "") for h in hs) + " |")
-        out.append("|---" * (4 + len(hs)) + "|")
+        hs, name, show = s["hypotheses"], self.metric["name"], self.metric["show"]
+        out.append("| " + " | ".join(["condition", name, *show]) + " | " + " | ".join(h["name"] + (" (expected)" if h["name"] == s["expect"] else "") for h in hs) + " |")
+        out.append("|---" * (2 + len(show) + len(hs)) + "|")
         for k, r in e["result"].items():
-            out.append(f"| {k} | {r['G']:.0f} | {r['grokked']}/{r['seeds']} | {r['median_grok_step'] or 'not reached'} | " +
-                       " | ".join(f"{h['predicted_G'][k]:.0f} ({math.log2(h['predicted_G'][k] / r['G']):+.2f})" for h in hs) + " |")
-        out.append("In brackets: log2(predicted / actual); 0 is perfect, +1 means twice too high.")
+            out.append(f"| {k} | {fmt(r[name])} | " + "".join(f"{r[x]} | " for x in show) +
+                       " | ".join(f"{fmt(h['predicted'][k])} ({self.task.gap(h['predicted'][k], r[name]):+.2f})" for h in hs) + " |")
+        out.append("In brackets: " + ("log2(predicted / actual); 0 is perfect, +1 means twice too high." if self.task.log else "predicted - actual."))
         return "\n".join(out)
 
     def collect(self):
@@ -127,12 +129,15 @@ def serve(s):
     if s.arm == "memory":
         return app
 
-    @app.tool()
-    async def submit_experiment(question: str, hypotheses: list[dict], expect: str, conditions: list[dict]) -> str:
-        """Queue one experiment of 1 to 4 conditions. Predictions are locked now.
-        hypotheses: at least two of {"name": "clock", "claim": "...", "predicted_G": {"A": 2000, "B": 4000}}, one number per condition name.
+    ids = [c["name"] for c in s.cfg["example"]]
+    lo, hi = s.metric["min"], min(s.task.top(s.task.normalise(c)) for c in s.cfg["example"])
+    example = {"name": "short name", "claim": "...", "predicted": {n: round(lo + (hi - lo) * (i + 1) / 10) for i, n in enumerate(ids)}}
+
+    @app.tool(description=f"""Queue one experiment of 1 to {s.cfg["max_conditions"]} conditions. Predictions are locked now.
+        hypotheses: at least two of {json.dumps(example)}, with one predicted {s.metric["name"]} per condition name.
         expect: name of the hypothesis you believe most.
-        conditions: e.g. [{"name": "A", "p": 97, "frac": 0.4, "wd": [[0, 1.0]]}, {"name": "B", "p": 97, "frac": 0.4, "wd": [[0, 0.0], [2000, 1.0]]}]"""
+        conditions: e.g. {json.dumps(s.cfg["example"])}""")
+    async def submit_experiment(question: str, hypotheses: list[dict], expect: str, conditions: list[dict]) -> str:
         try:
             return s.submit(question=question, hypotheses=hypotheses, expect=expect, conditions=conditions)
         except ValueError as e:

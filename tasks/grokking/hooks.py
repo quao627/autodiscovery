@@ -1,13 +1,52 @@
-"""Held-out exam. Agents never see this file, its questions or its answers. Built from a fixed seed, before any agent runs."""
-import json, math, random
-from .space import MAX_STEPS, dose, normalise, step_at_dose
+"""What task.yaml cannot say about grokking. No torch import. Agents never see this file."""
+import math
 
-SPACE = dict(p=(59, 97, 113), op=("add", "mul"), frac=(0.3, 0.5), max_segments=6, seeds=(32,), blocks=(100, 101))
+LR = 1e-3
+MAX_STEPS = 30_000
 DOSE_CAP = 1.5
 CRITICAL_DOSE = 1.9  # constant-lambda runs at p=97, frac=0.4 grok near this cumulative dose (calibration)
 KNOWN = [dict(p=97, op="add", frac=f) for f in (0.35, 0.4, 0.45)] + [dict(p=59, op="add", frac=0.45)]
 NEW = [dict(p=113, op="add", frac=0.35), dict(p=113, op="add", frac=0.4), dict(p=97, op="mul", frac=0.4), dict(p=113, op="mul", frac=0.35)]
-RECIPE_SETTINGS = [dict(p=113, op="add", frac=0.35), dict(p=97, op="mul", frac=0.4), dict(p=113, op="mul", frac=0.4), dict(p=97, op="add", frac=0.38)]
+
+
+def dose(wd, upto):
+    """Cumulative lr * lambda over steps [0, upto)."""
+    ends = [s for s, _ in wd[1:]] + [upto]
+    return LR * sum(lam * max(0, min(e, upto) - s) for (s, lam), e in zip(wd, ends))
+
+
+def step_at_dose(wd, target, cap=MAX_STEPS):
+    """First step at which the cumulative dose reaches target, or None."""
+    total = 0.0
+    ends = [s for s, _ in wd[1:]] + [cap]
+    for (s, lam), e in zip(wd, ends):
+        e = min(e, cap)
+        if e <= s:
+            break
+        gain = LR * lam * (e - s)
+        if lam > 0 and total + gain >= target - 1e-12:
+            return s + (target - total) / (LR * lam)
+        total += gain
+    return None
+
+
+def seconds(c):
+    """Measured with two slots per GPU, plus start-up."""
+    rate = {8: 110, 16: 95, 32: 70}[c["seeds"]] / max(1.0, (c["p"] / 97) ** 2)
+    return 10 + c["max_steps"] / rate
+
+
+def check_recipe(c):
+    if dose(c["wd"], MAX_STEPS) > DOSE_CAP + 1e-6:
+        raise ValueError(f"total dose {dose(c['wd'], MAX_STEPS):.3f} is above {DOSE_CAP}")
+
+
+def dose_clock(c):
+    t = step_at_dose(c["wd"], CRITICAL_DOSE)
+    return MAX_STEPS if t is None else max(200.0, min(MAX_STEPS, t))
+
+
+BASELINES = {"dose clock": dose_clock}
 
 
 def _lam(r, lo=0.3, hi=3.0):
@@ -47,39 +86,10 @@ def _simple(r):
     return a, b
 
 
-def build(counts=(16, 12, 12), seed=20261228):
-    """Returns (pairs, conditions). Families: composition (known setting, new shape), setting (new setting, known shape), both."""
-    r, pairs, conds = random.Random(seed), [], {}
-    for family, n in zip(("composition", "setting", "both"), counts):
+def exam_pairs(counts, r):
+    """Families: composition (known setting, new shape), setting (new setting, known shape), both."""
+    for family, n in counts.items():
         for i in range(n):
             where = (KNOWN if family == "composition" else NEW)[i % 4]
-            names = []
-            for wd in (_simple if family == "setting" else _multi)(r):
-                name = f"Q{len(conds) + 1:02d}"
-                conds[name] = normalise(dict(where, name=name, wd=wd, seeds=32, seed_block=100), SPACE)
-                names.append(name)
-            pairs.append(dict(family=family, a=names[0], b=names[1]))
-    return pairs, conds
-
-
-def clock_law(c):
-    t = step_at_dose(c["wd"], CRITICAL_DOSE)
-    return MAX_STEPS if t is None else max(200.0, min(MAX_STEPS, t))
-
-
-def recipe(setting, wd, name, block=101):
-    """Validate a recipe chosen in the exam. Raises ValueError when it breaks the rules."""
-    c = normalise(dict(setting, name=name, wd=wd, seeds=32, seed_block=block), dict(SPACE, max_segments=3))
-    if dose(c["wd"], MAX_STEPS) > DOSE_CAP + 1e-6:
-        raise ValueError(f"total dose {dose(c['wd'], MAX_STEPS):.3f} is above {DOSE_CAP}")
-    return c
-
-
-def pair_errors(pairs, pred, truth):
-    """|predicted - true| log2 ratio for every pair. pred/truth map condition name to G."""
-    lr = lambda g, q: math.log2(g[q["a"]] / g[q["b"]])
-    return [abs(lr(pred, q) - lr(truth, q)) for q in pairs]
-
-
-def describe(c):
-    return json.dumps({k: c[k] for k in ("p", "op", "frac", "wd")})
+            a, b = (_simple if family == "setting" else _multi)(r)
+            yield family, dict(where, wd=a), dict(where, wd=b)

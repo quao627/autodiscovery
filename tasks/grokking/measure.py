@@ -1,7 +1,7 @@
 """Fixed measurement. Agents cannot change it."""
 import math, statistics
-from .space import EVAL_EVERY
 
+EVAL_EVERY = 100
 THRESHOLD, HOLD = 0.95, 2
 
 
