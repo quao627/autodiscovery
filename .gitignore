@@ -1,4 +1,3 @@
 __pycache__/
-*.pyc
-runs
-.pytest_cache/
+.venv/
+runs/

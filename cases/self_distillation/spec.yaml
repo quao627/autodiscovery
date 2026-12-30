@@ -1,0 +1,39 @@
+metric: {name: ERR, range: [0, 90], scale: linear, differ: 0.5, show: [seeds, err_by_round]}   # rivals must differ by 0.5 points somewhere
+
+# What can be varied. held_out values are for the test only: agents are refused.
+fields:
+  noise:        {about: share of wrong training labels, default: 0.3, choices: [0, 0.1, 0.2, 0.3, 0.4], held_out: [0.5, 0.6]}
+  n_train:      {about: training examples, default: 1000, choices: [500, 1000, 2000], held_out: [4000]}
+  rounds:       {about: rounds of distillation (0 = none), default: 1, choices: [0, 1, 2, 3], held_out: [5, 7]}
+  alpha:        {about: weight of the teacher, default: 1, range: [0, 1]}
+  temperature:  {about: softens the teacher, default: 1, range: [0.5, 8]}
+  steps:        {about: training steps per round, default: 400, range: [20, 500]}
+  weight_decay: {about: weight decay, default: 0, range: [0, 10]}
+  seeds:        {about: networks trained at once, default: 32, choices: [8, 16, 32]}
+  seed_block:   {about: another block is an independent repeat, default: 0, choices: [0, 1, 2, 3], held_out: [100]}
+
+# Each question compares two runs: one setting, the same draw from `vary`, except for `change` fields.
+test:
+  seed: 1
+  always: {seeds: 32, seed_block: 100}
+  settings:
+    - {noise: 0.5, n_train: 1000}
+    - {noise: 0.6, n_train: 2000}
+    - {noise: 0.3, n_train: 4000}
+    - {noise: 0.5, n_train: 4000}
+  vary:
+    rounds: [0, 1, 3, 5, 7]
+    alpha: [1, 0.7, 0.4]
+    temperature: [1, 0.5, 4]
+    steps: [40, 80, 150, 400]
+    weight_decay: [0, 3, 10]
+  groups:
+    one change: {n: 16, change: 1}
+    three changes: {n: 16, change: 3}
+
+gpus: [0, 1, 2, 3]
+runs_per_gpu: 2
+gpu_hours: 1            # the agent's budget
+max_minutes: 10         # for one condition
+max_hours: 12           # after this the wiki is taken as it is
+model: claude-opus-5-6

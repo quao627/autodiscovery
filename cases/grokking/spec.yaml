@@ -1,0 +1,57 @@
+metric: {name: G, range: [20, 30000], scale: log, differ: 0.2, show: [grokked, seeds]}   # rivals must differ by 0.2 in log2 somewhere
+
+# What can be varied. held_out values are for the test only: agents are refused.
+fields:
+  op:          {about: the operation, default: a + b, choices: [a + b, a - b, a*a + b*b], held_out: [a * b, a*a + a*b + b*b]}
+  p:           {about: modulus, default: 97, choices: [31, 43, 59, 71, 97], held_out: [83, 113]}
+  frac:        {about: share of pairs trained on, default: 0.4, range: [0.1, 0.9]}
+  label_noise: {about: share of wrong training labels, default: 0, range: [0, 0.5]}
+  width:       {about: width of the network, default: 128, choices: [32, 64, 128, 256]}
+  layers:      {about: number of layers, default: 1, choices: [1, 2, 3]}
+  init_scale:  {about: multiplies all initial weights, default: 1, range: [0.05, 10]}
+  lr:          {about: learning rate over time, default: [[0, 0.001]], schedule: [0, 0.1]}
+  wd:          {about: weight decay over time, default: [[0, 1.0]], schedule: [0, 30]}
+  wd_embed:    {about: multiplies wd for the embeddings, default: 1, range: [0, 10]}
+  wd_attn:     {about: multiplies wd for attention, default: 1, range: [0, 10]}
+  wd_mlp:      {about: multiplies wd for the MLP, default: 1, range: [0, 10]}
+  wd_unembed:  {about: multiplies wd for the output layer, default: 1, range: [0, 10]}
+  beta1:       {about: AdamW, default: 0.9, range: [0, 0.999]}
+  beta2:       {about: AdamW, default: 0.98, range: [0, 0.9999]}
+  batch:       {about: share of the training set per step (1 = full batch), default: 1, range: [0.02, 1]}
+  loss:        {about: cross-entropy or squared error, default: ce, choices: [ce, mse]}
+  code:        {about: your own training code, default: "", code: true}
+  max_steps:   {about: stop here; a run also stops once every seed has grokked, default: 30000, range: [200, 30000]}
+  seeds:       {about: networks trained at once, default: 8, choices: [4, 8, 16, 32]}
+  seed_block:  {about: another block is an independent repeat, default: 0, choices: [0, 1, 2, 3], held_out: [100]}
+
+# Each question compares two runs: one setting, the same draw from `vary`, except for `change` fields.
+test:
+  seed: 1
+  always: {seeds: 16, seed_block: 100}
+  settings:
+    - {op: a + b, p: 113, frac: 0.35}
+    - {op: a * b, p: 97, frac: 0.4}
+    - {op: a * b, p: 83, frac: 0.5}
+    - {op: a*a + a*b + b*b, p: 97, frac: 0.7}
+  vary:
+    lr: [[[0, 0.001]], [[0, 0.0005]], [[0, 0.003]], [[0, 0.003], [1000, 0.0005]], [[0, 0.0003], [1000, 0.003]]]
+    wd: [[[0, 1.0]], [[0, 0.5]], [[0, 3.0]], [[0, 3.0], [1000, 0.3]], [[0, 0.0], [1000, 3.0]], [[0, 2.0], [500, 0.0], [1500, 2.0]]]
+    wd_embed: [1, 0, 3]
+    wd_mlp: [1, 0, 3]
+    wd_unembed: [1, 0, 3]
+    beta2: [0.98, 0.9, 0.999]
+    init_scale: [1, 0.5, 2]
+    batch: [1, 0.25]
+    width: [128, 64, 256]
+    layers: [1, 2]
+    loss: [ce, mse]
+  groups:
+    one change: {n: 16, change: 1}
+    four changes: {n: 16, change: 4}
+
+gpus: [0, 1, 2, 3]
+runs_per_gpu: 2
+gpu_hours: 4            # the agent's budget
+max_minutes: 25         # for one condition
+max_hours: 24           # after this the wiki is taken as it is
+model: claude-opus-5-6

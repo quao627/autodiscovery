@@ -1,61 +1,55 @@
 # autodiscovery
 
-Autoresearch keeps the recipe that scores higher. This keeps the hypothesis that predicts better, and tests whether that is worth anything.
+*[autoresearch](https://github.com/karpathy/autoresearch) lets an agent edit a recipe overnight and keeps what scores higher. autodiscovery lets an agent run experiments and keeps what **predicts** better.*
 
-## How it works
-1. **Seal an exam.** Held-out questions are built from a fixed seed and answered by real training runs. Agents never learn that it exists.
-2. **Research.** Each agent (headless Claude Code) gets a GPU budget and a goal. Before every experiment it must state at least two rival hypotheses with numeric predictions, which are locked. Results come back next to the predictions. It leaves a wiki.
-3. **Take the exam.** A fresh model sees one wiki and nothing else. It predicts the held-out experiments, then chooses recipes for new settings.
-4. **Score.** The chosen recipes are trained for real. Arms are compared with exact permutation tests, one wiki as one unit.
+The agent does not hand you a tuned model. It hands you a wiki: what matters, by how much, and where it stops being true. Then the wiki is tested on experiments nobody has run.
 
-| Arm | Goal | Experiments |
+## Quick start
+You need Linux with systemd, an NVIDIA GPU, `sudo` without a password, and [Claude Code](https://claude.com/claude-code), logged in.
+
+```bash
+./setup.sh                                                              # once
+.venv/bin/python autodiscovery.py --spec cases/grokking/spec.yaml       # setup, train, test
+```
+Results are in `runs/grokking/`: the wiki in `work/wiki/`, the test in `report.md`. If a run stops, the same command continues it. For a short first run, add `gpu_hours=0.5 'gpus=[0]'`.
+
+## The pipeline
+
+**1. Setup.** Makes the run folder: the training code, an empty wiki, and the spec. The agent is told what it can vary, but not that there will be a test.
+
+**2. Train.** One agent follows [`program.md`](program.md) until its GPU budget is spent:
+
+> ask → write rival hypotheses, each with numbers → **lock them** → run → compare → keep the hypothesis that predicted → update the wiki
+
+Predictions are saved before the run and cannot be changed after it. An experiment is refused if its hypotheses all predict the same outcome.
+
+**3. Test.** Each question is a pair of conditions with values the agent was never allowed to use.
+1. A fresh model reads the wiki, and nothing else, and predicts both numbers ([`exam.md`](exam.md)).
+2. Only then are the conditions trained.
+3. The error is the gap between the predicted and the actual difference within each pair.
+
+## Files
+| | |
+|---|---|
+| `program.md` | the research prompt. **This is the heart of it: edit it to change how the agent works** |
+| `exam.md` | the test prompt |
+| `cases/` | the topics |
+| `autodiscovery.py` | the pipeline: setup, train, test |
+| `lab.py` | the agent's three tools: `experiment`, `bash`, `finish` |
+| `sandbox.py` | runs everything the agent writes without network or access to your files |
+
+## Two case studies
+| | [`grokking`](cases/grokking) | [`self_distillation`](cases/self_distillation) |
 |---|---|---|
-| `score` | find the schedule with the best score | yes |
-| `discovery` | find out when and why | yes |
-| `memory` | same as discovery | none |
+| Question | What determines when a network groks, and why? | When does a student beat the teacher it copies, and why? |
+| Trains | small transformers on modular arithmetic | small classifiers on noisy labels |
+| Measures | G, the step at which it groks | ERR, the test error |
+| Can vary | problem, network, optimiser, schedules, its own training code | noise, data, rounds, teacher weight, temperature, training length, weight decay |
+| Held out for the test | two operations, two moduli | more noise, more data, more rounds |
+| Budget | 4 GPU hours | 1 GPU hour |
 
-`score` and `discovery` get the same tools, budget and instructions; only the goal differs.
-
-## Tasks
-`aod/` and `guidance/` know nothing about any topic. A topic is a folder in `tasks/`:
-
-| File | What |
-|---|---|
-| `task.yaml` | the spec: metric, fields of a condition and their allowed values, the two goals, the exam, budgets |
-| `run.py` | `run(condition, outdir) -> {metric: value, ...}` |
-| `brief.md`, `exam_brief.md` | the setup, as told to agents and to exam takers |
-| `public/` | optional files agents may read |
-| `hooks.py` | optional, for what the spec cannot say (see `aod/task.py`) |
-
-- `grokking`: what decides when a small transformer generalises. Agents can change the problem, the network, the optimiser and its schedules, and can write their own training code (initialisation, network, loss, gradients, optimiser). The exam uses operations and moduli they cannot run. This open version has not been run as a study yet.
-- `self_distillation`: when a network trained on its own predictions beats its teacher. Only a spec and training code, no hooks. Its ranges and exam have not been calibrated by a study.
-
-## Setup
-Linux with systemd, NVIDIA GPUs, passwordless sudo, and a logged-in `claude` CLI. Keep the environment and all runs under `/data`: that and `/home` are what the sandbox hides from agents.
-```
-sudo useradd --system --shell /usr/sbin/nologin aod-agent     # runs the agents' shell commands
-python3.12 -m venv /data/aod/venv && . /data/aod/venv/bin/activate
-pip install torch numpy scipy matplotlib pyyaml "mcp>=2" pytest
-```
-
-## Run
-```
-python autodiscovery.py --spec tasks/grokking/task.yaml --out /data/aod/runs/NAME
-```
-The same command resumes a study that stopped. `--service` runs it in the background and restarts it after a crash. Any top-level setting of the spec can be changed at the end, for example a small rehearsal:
-```
-python autodiscovery.py --spec grokking --out /data/aod/runs/TRY reps=1 takers=1 'exam_counts=[4,2,2]' agent_gpu_hours=0.3
-```
-The result is `report.md` in the output folder. `python -m pytest -q` checks the guarantees above on this machine.
-
-## Layout
-| Path | What |
-|---|---|
-| `autodiscovery.py` | the command |
-| `aod/campaign.py` | the phases of a study |
-| `aod/task.py`, `run.py` | read a spec; run its training code |
-| `aod/controller.py`, `claude.py` | keep one agent going; call Claude Code with its built-in tools off |
-| `aod/mcp_server.py`, `sandbox.py` | the agent's only tools; where its shell runs (no GPU, no network) and its own training code (one GPU, no network, no view of the exam) |
-| `aod/ledger.py`, `scheduler.py` | locked predictions and budgets; the GPU queue |
-| `aod/wiki.py`, `report.py` | form checks on the wiki; scoring |
-| `guidance/` | what every agent is told |
+## Your own case
+Make a folder in `cases/` with three files:
+- `case.md`: the question and the setup, in words.
+- `spec.yaml`: the metric, what can be varied, what is held out, the test, the budget.
+- `train.py`: takes one condition, writes `result.json` with the metric.
