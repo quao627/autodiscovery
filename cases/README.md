@@ -1,6 +1,6 @@
 # Adding a case
 
-A case is a folder in `cases/` with three files. `cases/self_distillation` is the smaller example.
+A case is a folder here with three files. `self_distillation` is the smaller example.
 
 ## case.md
 What the agent and the exam taker are told: the question, the setup, exactly how the metric is measured, and which files a run leaves. Do not mention the test or held-out values. The table of what can be varied is added from the spec.

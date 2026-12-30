@@ -7,6 +7,9 @@ import json
 import os
 import subprocess
 import time
+from pathlib import Path
+
+ROOT = Path(__file__).parent.parent
 
 
 class Agent:
@@ -18,7 +21,7 @@ class Agent:
         """Lets the model work until it stops by itself. Returns False if it failed or ran out of time.
 
         tool_server: the command that starts the MCP server. resume: continue the last conversation in this folder."""
-        servers = json.dumps({"mcpServers": {"lab": {"command": tool_server[0], "args": tool_server[1:]}}})
+        servers = json.dumps({"mcpServers": {"lab": {"command": tool_server[0], "args": tool_server[1:], "env": {"PYTHONPATH": str(ROOT)}}}})
         options = ["--mcp-config", servers, "--allowedTools", "mcp__lab", "--output-format", "stream-json", "--verbose"]
         if resume:
             options.append("--continue")
