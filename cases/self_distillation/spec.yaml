@@ -7,7 +7,7 @@ fields:
   rounds:       {about: rounds of distillation (0 = none), default: 1, choices: [0, 1, 2, 3], held_out: [5, 7]}
   alpha:        {about: weight of the teacher, default: 1, range: [0, 1]}
   temperature:  {about: softens the teacher, default: 1, range: [0.5, 8]}
-  steps:        {about: training steps per round, default: 400, range: [20, 500]}
+  steps:        {about: training steps per round, default: 400, range: [20, 500], integer: true}
   weight_decay: {about: weight decay, default: 0, range: [0, 10]}
   seeds:        {about: networks trained at once, default: 32, choices: [8, 16, 32]}
   seed_block:   {about: another block is an independent repeat, default: 0, choices: [0, 1, 2, 3], held_out: [100]}

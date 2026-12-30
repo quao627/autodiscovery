@@ -20,7 +20,7 @@ fields:
   batch:       {about: share of the training set per step (1 = full batch), default: 1, range: [0.02, 1]}
   loss:        {about: cross-entropy or squared error, default: ce, choices: [ce, mse]}
   code:        {about: your own training code, default: "", code: true}
-  max_steps:   {about: stop here; a run also stops once every seed has grokked, default: 30000, range: [200, 30000]}
+  max_steps:   {about: stop here; a run also stops once every seed has grokked, default: 30000, range: [200, 30000], integer: true}
   seeds:       {about: networks trained at once, default: 8, choices: [4, 8, 16, 32]}
   seed_block:  {about: another block is an independent repeat, default: 0, choices: [0, 1, 2, 3], held_out: [100]}
 
