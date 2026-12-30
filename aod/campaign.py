@@ -1,12 +1,12 @@
-"""Runs a whole study, unattended and resumable: python -m aod.campaign TASK DIR [key=value ...]
+"""Runs a whole study, unattended and resumable.
 Every phase stores its output, so running the same command again continues where it stopped."""
-import json, statistics, sys, threading, time
+import json, statistics, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from . import claude, controller, report, wiki
 from .ledger import Ledger
 from .scheduler import Scheduler
-from .task import Task, load_spec
+from .task import Task
 
 ROOT = Path(__file__).parent.parent
 DEFAULTS = dict(reps=8, takers=3)
@@ -21,16 +21,18 @@ def run_trusted(led, task, run_id, conds):
     led.add_run(run_id, "exam", 1e6)
     have = {c["name"] for e in led.experiments(run_id) for c in e["spec"]["conditions"]}
     todo = [c for c in conds if c["name"] not in have]
-    for i in range(0, len(todo), 4):
-        part = todo[i:i + 4]
+    alone = [c for c in todo if task.has_code([c])]  # so that broken code costs only its own recipe
+    plain = [c for c in todo if c not in alone]
+    for part in [plain[i:i + 4] for i in range(0, len(plain), 4)] + [[c] for c in alone]:
         led.submit(run_id, {"conditions": part}, sum(task.seconds(c) for c in part) / task.spec["slots_per_gpu"])
     ev = threading.Event()
     while any(e["status"] in ("queued", "running") for e in led.experiments(run_id)):
         ev.wait(3)
     es = led.experiments(run_id)
-    if bad := [e["n"] for e in es if e["status"] == "failed"]:
+    if bad := [e["n"] for e in es if e["status"] == "failed" and not task.has_code(e["spec"]["conditions"])]:
         raise RuntimeError(f"{run_id}: experiments {bad} failed")
-    return {k: r for e in es for k, r in e["result"].items()}
+    G = task.metric["name"]
+    return {c["name"]: {G: task.worst(c)} if e["status"] == "failed" else e["result"][c["name"]] for e in es for c in e["spec"]["conditions"]}
 
 
 def take_exam(camp, task, pairs, conds, run_id, k):
@@ -60,14 +62,14 @@ def take_exam(camp, task, pairs, conds, run_id, k):
     return claude.ask(task.spec, prompt, system, schema, camp / "exam" / f"{run_id}_t{k}.json", check)
 
 
-def main(name, camp, **over):
+def main(spec, camp, **over):
     camp = Path(camp).resolve(); camp.mkdir(parents=True, exist_ok=True)
     f = camp / "config.json"
     if not f.exists():
-        f.write_text(json.dumps({**DEFAULTS, **load_spec(name), **over}, indent=1))
+        f.write_text(json.dumps({**DEFAULTS, **spec, **over}, indent=1))
     cfg = json.loads(f.read_text())
-    if cfg["name"] != name:
-        raise SystemExit(f"{camp} is a study of {cfg['name']}, not {name}")
+    if cfg["name"] != spec["name"]:
+        raise SystemExit(f"{camp} is a study of {cfg['name']}, not {spec['name']}")
     task = Task(cfg); G, settings = task.metric["name"], task.exam_spec["recipe"]["settings"]
     led = Ledger(camp / "ledger.db")
     sched = Scheduler(camp, cfg, led).start()
@@ -89,6 +91,9 @@ def main(name, camp, **over):
     [x.result() for x in fut]
     ga, gb = ({n: truth_raw[n + s][G] for n in conds} for s in ("", "r"))
     truth = {n: task.average([ga[n], gb[n]]) for n in conds}
+    drawn, pairs = len(pairs), task.keep_pairs(pairs, truth, conds)
+    conds = {n: c for n, c in conds.items() if any(n in (q["a"], q["b"]) for q in pairs)}
+    log(f"exam: kept {len(pairs)} of {drawn} pairs")
     noise = statistics.mean(task.pair_errors(pairs, ga, gb))
     answers = {k: x.result() for k, x in takers(memory).items()}
     mem_err = statistics.mean(statistics.mean(task.pair_errors(pairs, a["predictions"], truth)) for a in answers.values())
@@ -106,7 +111,3 @@ def main(name, camp, **over):
     report.write(camp)
     log("DONE")
     sched.stop.set()
-
-
-if __name__ == "__main__":
-    main(*sys.argv[1:3], **{k: json.loads(v) for k, v in (a.split("=", 1) for a in sys.argv[3:])})

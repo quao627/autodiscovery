@@ -1,8 +1,8 @@
 """Fixed measurement. Agents cannot change it."""
 import math, statistics
 
-EVAL_EVERY = 100
-THRESHOLD, HOLD = 0.95, 2
+EVAL_EVERY = 20
+THRESHOLD, HOLD = 0.95, 5
 
 
 def first_step(acc, threshold=THRESHOLD, hold=HOLD):

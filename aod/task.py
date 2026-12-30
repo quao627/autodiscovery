@@ -14,16 +14,28 @@ ROOT = Path(__file__).parent.parent
 SEED_BLOCK = dict(default=0, explore=[0, 1, 2, 3], exam=[100, 101])  # agents and the exam never share seeds
 
 
-def load_spec(name):
-    return dict(yaml.safe_load((ROOT / "tasks" / name / "task.yaml").read_text()), name=name)
+def load_spec(spec):
+    """A path to a spec inside a task's folder, or just the folder's name."""
+    f = Path(spec).resolve() if str(spec).endswith(".yaml") else ROOT / "tasks" / spec / "task.yaml"
+    return dict(yaml.safe_load(f.read_text()), name=f.parent.name)
 
 
 def check_value(name, v, rule):
-    """A rule is a list of choices, {min, max[, step]} for a number, or {min, max, max_segments} for a schedule [[start_step, value], ...]."""
+    """A rule is a list of choices, {min, max[, step]} for a number,
+    {min, max, max_segments} for a schedule [[start_step, value], ...],
+    or {code: true, max_chars} for Python source that the task's run.py executes."""
     if isinstance(rule, list):
         if v not in rule:
             raise ValueError(f"{name}={v!r} is not available; allowed: {rule}")
         return rule[rule.index(v)]
+    if "code" in rule:
+        if not isinstance(v, str) or len(v) > rule["max_chars"]:
+            raise ValueError(f"{name} must be a string of at most {rule['max_chars']} characters")
+        try:
+            compile(v, name, "exec")
+        except (SyntaxError, ValueError) as e:
+            raise ValueError(f"{name} does not compile: {e}") from None
+        return v
     lo, hi, step = rule["min"], rule["max"], rule.get("step")
     try:
         if "max_segments" in rule:
@@ -78,6 +90,10 @@ class Task:
             raise ValueError(f"missing fields {missing}")
         return dict(name=str(c.get("name", "")), **{k: check_value(k, c.get(k, f.get("default")), self.rule(k, scope)) for k, f in self.fields.items()})
 
+    def has_code(self, conds):
+        """Conditions with an agent's own code run in the sandbox."""
+        return any(c[k] for c in conds for k in self.fields if "code" in self.rule(k, "explore"))
+
     def seconds(self, c):
         return self.hook("seconds", lambda c: self.spec["seconds"])(c)
 
@@ -101,17 +117,32 @@ class Task:
     def miss(self, x):
         return f"{100 * (2 ** x - 1):.0f}%" if self.log else f"{x:.2g}"
 
+    def worst(self, c):
+        return self.top(c) if self.metric["better"] == "lower" else self.metric["min"]
+
+    def valid(self, x, c):
+        return isinstance(x, (int, float)) and self.metric["min"] <= x <= self.top(c)
+
     # -- the exam
+    def exam_counts(self):
+        fs = self.exam_spec["families"]
+        return dict(zip(fs, self.spec.get("exam_counts") or [f["n"] for f in fs.values()]))
+
+    def keep_pairs(self, pairs, truth, conds):
+        """Drop pairs where both sides sit at the worst value (they ask nothing), then cut each family to its size."""
+        ok = [q for q in pairs if any(abs(self.gap(truth[q[s]], self.worst(conds[q[s]]))) > 0.05 for s in "ab")]
+        return [q for f, n in self.exam_counts().items() for q in [q for q in ok if q["family"] == f][:n]]
+
     def exam(self):
         """(pairs, conditions), always the same for one spec."""
         ex, r = self.exam_spec, random.Random(self.exam_spec["seed"])
-        counts = dict(zip(ex["families"], self.spec.get("exam_counts") or [f["n"] for f in ex["families"].values()]))
+        counts = {f: int(n * ex.get("spare", 1)) for f, n in self.exam_counts().items()}
         pairs, conds = [], {}
         for family, *two in self.hook("exam_pairs", self.sample_pairs)(counts, r):
             names = []
             for c in two:
                 names.append(f"Q{len(conds) + 1:02d}")
-                conds[names[-1]] = self.normalise(dict(c, name=names[-1], seed_block=100), "exam")
+                conds[names[-1]] = self.normalise({**c, **ex.get("fixed", {}), "name": names[-1], "seed_block": 100}, "exam")
             pairs.append(dict(family=family, a=names[0], b=names[1]))
         return pairs, conds
 
@@ -123,6 +154,9 @@ class Task:
                 a = b = one()
                 while b == a:
                     b = one()
+                    if "change" in f:  # keep all but a few fields the same, and make those few differ
+                        ks = r.sample(list(a), f["change"])
+                        b = {k: r.choice([x for x in f["vary"][k] if x != v]) if k in ks else v for k, v in a.items()}
                 where = f["settings"][i % len(f["settings"])]
                 yield family, {**where, **a}, {**where, **b}
 
@@ -131,7 +165,7 @@ class Task:
 
     def recipe(self, setting, choice, name):
         """Validate a recipe chosen in the exam. Raises ValueError when it breaks the rules."""
-        c = self.normalise({**setting, **choice, "name": name, "seed_block": 101}, "recipe")
+        c = self.normalise({**setting, **choice, **self.exam_spec.get("fixed", {}), "name": name, "seed_block": 101}, "recipe")
         self.hook("check_recipe", lambda c: None)(c)
         return c
 
@@ -139,6 +173,8 @@ class Task:
         def kind(rule):
             if isinstance(rule, list):
                 return {"enum": rule}
+            if "code" in rule:
+                return {"type": "string"}
             return {"type": "array", "items": {"type": "array", "items": {"type": "number"}}} if "max_segments" in rule else {"type": "number"}
         ks = self.exam_spec["recipe"]["choose"]
         return {"type": "object", "additionalProperties": False, "required": ks, "properties": {k: kind(self.rule(k, "recipe")) for k in ks}}

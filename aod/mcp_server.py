@@ -74,7 +74,8 @@ class Session:
 
     def show(self, e):
         if e["status"] == "failed":
-            return f"E{e['n']:03d} failed on our side and was not charged: {e['result']['error'][-300:]}"
+            who = f"failed in your code (cost {e['charged'] / 3600:.3f} GPU hours)" if e["charged"] else "failed on our side and was not charged"
+            return f"E{e['n']:03d} {who}: {e['result']['error'][-1200:]}"
         s, out = e["spec"], [f"## E{e['n']:03d}: {e['spec']['question']}", f"Cost {e['charged'] / 3600:.3f} GPU hours. Files in results/E{e['n']:03d}/."]
         hs, name, show = s["hypotheses"], self.metric["name"], self.metric["show"]
         out.append("| " + " | ".join(["condition", name, *show]) + " | " + " | ".join(h["name"] + (" (expected)" if h["name"] == s["expect"] else "") for h in hs) + " |")

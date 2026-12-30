@@ -1,35 +1,77 @@
-metric: {name: G, min: 100, max: max_steps, better: lower, scale: log, separate: 0.2, show: [grokked, seeds, median_grok_step]}
+metric: {name: G, min: 20, max: max_steps, better: lower, scale: log, separate: 0.2, show: [grokked, seeds, median_grok_step]}
 
-# What a condition is. explore: what agents may run. exam: what the exam may use, when that is more. recipe: what an exam taker may choose.
+# What a condition is. explore: what agents may run. exam: what the exam may use, when that is more.
 fields:
-  p: {default: 97, explore: [59, 97], exam: [59, 97, 113]}
-  op: {default: add, explore: [add], exam: [add, mul]}
-  frac: {default: 0.4, explore: {min: 0.3, max: 0.5}}
-  wd: {explore: {max_segments: 2, min: 0, max: 3}, exam: {max_segments: 6, min: 0, max: 3}, recipe: {max_segments: 3, min: 0, max: 3}}
-  seeds: {default: 32, explore: [8, 16, 32]}
+  # the problem
+  op: {default: add, explore: [add, sub, sum_sq], exam: [add, sub, sum_sq, mul, quad]}
+  p: {default: 97, explore: [31, 43, 59, 71, 97], exam: [31, 43, 59, 71, 97, 83, 113]}
+  frac: {default: 0.4, explore: {min: 0.1, max: 0.9}}
+  label_noise: {default: 0.0, explore: {min: 0, max: 0.5}}
+  # the network
+  width: {default: 128, explore: [32, 64, 128, 256]}
+  layers: {default: 1, explore: [1, 2, 3]}
+  init_scale: {default: 1.0, explore: {min: 0.05, max: 10}}
+  # the training
+  lr: {default: [[0, 0.001]], explore: {max_segments: 8, min: 0, max: 0.1}}
+  wd: {default: [[0, 1.0]], explore: {max_segments: 8, min: 0, max: 30}}
+  wd_embed: {default: 1.0, explore: {min: 0, max: 10}}
+  wd_attn: {default: 1.0, explore: {min: 0, max: 10}}
+  wd_mlp: {default: 1.0, explore: {min: 0, max: 10}}
+  wd_unembed: {default: 1.0, explore: {min: 0, max: 10}}
+  beta1: {default: 0.9, explore: {min: 0, max: 0.999}}
+  beta2: {default: 0.98, explore: {min: 0, max: 0.9999}}
+  batch: {default: 1.0, explore: {min: 0.02, max: 1}}
+  loss: {default: ce, explore: [ce, mse]}
+  code: {default: "", explore: {code: true, max_chars: 8000}}
+  # the run
+  seeds: {default: 8, explore: [4, 8, 16, 32]}
   max_steps: {default: 30000, explore: {min: 200, max: 30000, step: 100}}
   run_to_end: {default: false, explore: [false, true]}
-example: [{name: A, p: 97, frac: 0.4, wd: [[0, 1.0]]}, {name: B, p: 97, frac: 0.4, wd: [[0, 0.0], [2000, 1.0]]}]
+example: [{name: A, frac: 0.3, wd: [[0, 1.0]]}, {name: B, frac: 0.3, wd: [[0, 0.0], [2000, 1.0]], lr: [[0, 0.003]]}]
 
 goals:
-  score: Find the weight decay schedule with the lowest G whose total dose, over all 30,000 steps, is at most 1.5.
-  discovery: Find out how the timing, length and strength of weight decay determine when a network groks, and why.
+  score: Find the training recipe with the lowest G. It should work across problems and data fractions, above all where little data makes grokking slow or stops it. Anything about the training may change, including your own code.
+  discovery: Find out what determines when a network groks, and why. Anything about the problem, the network and the training may change, including your own code.
 
+# Every exam condition uses an operation or a modulus that agents cannot run.
 exam:
-  seed: 20261228
-  show: [p, op, frac, wd]
-  families: {composition: {n: 16}, setting: {n: 12}, both: {n: 12}}  # pairs are built in hooks.py
+  seed: 20261231
+  spare: 1.5               # draw this many times more pairs, then drop those where neither side ever groks
+  fixed: {seeds: 32}
+  show: [op, p, frac, label_noise, width, layers, init_scale, lr, wd, wd_embed, wd_attn, wd_mlp, wd_unembed, beta1, beta2, batch, loss]
+  families:
+    one_change: &knobs     # two recipes that differ in one thing
+      n: 16
+      change: 1
+      settings: [{op: add, p: 113, frac: 0.35}, {op: mul, p: 97, frac: 0.4}, {op: mul, p: 83, frac: 0.5}, {op: quad, p: 97, frac: 0.7}]
+      vary:
+        lr: [[[0, 0.001]], [[0, 0.0005]], [[0, 0.003]], [[0, 0.003], [1000, 0.0005]], [[0, 0.0003], [1000, 0.003]]]
+        wd: [[[0, 1.0]], [[0, 0.5]], [[0, 3.0]], [[0, 3.0], [1000, 0.3]], [[0, 0.0], [1000, 3.0]], [[0, 2.0], [500, 0.0], [1500, 2.0]]]
+        wd_embed: [1, 0, 3]
+        wd_mlp: [1, 0, 3]
+        wd_unembed: [1, 0, 3]
+        beta2: [0.98, 0.9, 0.999]
+        init_scale: [1, 0.5, 2]
+        batch: [1, 0.25]
+        width: [128, 64, 256]
+        layers: [1, 2]
+        loss: [ce, mse]
+    combination: {<<: *knobs, change: 4}
+    problem:               # one recipe, two problems
+      n: 8
+      settings: [{}, {wd: [[0, 3.0]]}, {lr: [[0, 0.003]]}, {width: 256}]
+      vary: {op: [add, mul, sub, quad], p: [83, 113], frac: {min: 0.35, max: 0.8}}
   recipe:
-    settings: [{p: 113, op: add, frac: 0.35}, {p: 97, op: mul, frac: 0.4}, {p: 113, op: mul, frac: 0.4}, {p: 97, op: add, frac: 0.38}]
-    choose: [wd]
-    rule: 1 to 3 segments, lambda from 0 to 3, whole-number steps. The total dose over all 30,000 steps must not exceed 1.5.
-    reference: {wd: [[0, 3.0], [500, 0.0]]}
+    settings: [{op: mul, p: 97, frac: 0.3}, {op: add, p: 113, frac: 0.22}, {op: mul, p: 83, frac: 0.25}, {op: quad, p: 97, frac: 0.5}]
+    choose: [init_scale, lr, wd, wd_embed, wd_attn, wd_mlp, wd_unembed, beta1, beta2, batch, loss, code]
+    rule: The network is fixed (width 128, 1 layer). `code` is Python as described above, or "" for none.
+    reference: {init_scale: 1, lr: [[0, 0.001]], wd: [[0, 1.0]], wd_embed: 1, wd_attn: 1, wd_mlp: 1, wd_unembed: 1, beta1: 0.9, beta2: 0.98, batch: 1, loss: ce, code: ""}
 
 gpus: [0, 1, 2, 3]
 slots_per_gpu: 2           # a slot-second is billed as half a GPU-second
-agent_gpu_hours: 3.0
-max_in_flight: 3           # experiments queued or running per agent
-max_conditions: 4          # per experiment
+agent_gpu_hours: 4.0
+max_in_flight: 4           # experiments queued or running per agent
+max_conditions: 8          # per experiment
 wiki_max_words: 10000
 wall_hours: 16             # after this an agent may finish with budget left
 grace_hours: 3             # and this much later its wiki is taken as it stands

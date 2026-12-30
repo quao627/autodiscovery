@@ -90,12 +90,12 @@ class Ledger:
         with self.tx() as c:
             c.execute("UPDATE experiments SET status='done', result=?, charged=?, ended=? WHERE run_id=? AND n=?", (json.dumps(result), charged, time.time(), run_id, n))
 
-    def infra_failure(self, run_id, n, error, max_retries=2):
-        """Agents submit settings, not code, so a crash is ours: retry, and never charge for it."""
+    def fail(self, run_id, n, error, charge=None, max_retries=2):
+        """With charge: the agent's own code crashed, so it pays and learns why. Without: the crash is ours, so retry and never charge."""
         with self.tx() as c:
             k = c.execute("SELECT retries FROM experiments WHERE run_id=? AND n=?", (run_id, n)).fetchone()[0]
-            status = "queued" if k < max_retries else "failed"
-            c.execute("UPDATE experiments SET status=?, retries=retries+1, result=? WHERE run_id=? AND n=?", (status, json.dumps({"error": error}), run_id, n))
+            status = "queued" if charge is None and k < max_retries else "failed"
+            c.execute("UPDATE experiments SET status=?, retries=retries+1, result=?, charged=? WHERE run_id=? AND n=?", (status, json.dumps({"error": error}), charge or 0, run_id, n))
             return status
 
     def requeue_orphans(self):
